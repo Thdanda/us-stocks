@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python scripts/fetch.py
       - run: pip install --upgrade yfinance
+      - run: python scripts/fetch.py
       - run: python scripts/profiles.py
         continue-on-error: true   # prices are still saved if this fails
       - run: |
