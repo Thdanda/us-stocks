@@ -21,7 +21,7 @@ def profile(info):
          "employees": info.get("fullTimeEmployees"),
          "firstTrade": str((datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=first)).date()) if first else None,
          "family": info.get("fundFamily"), "category": info.get("category"),
-         "assets": info.get("totalAssets")}
+         "assets": info.get("totalAssets"), "marketCap": info.get("marketCap")}
     return {k: v for k, v in p.items() if v}
 
 def main():
@@ -37,7 +37,7 @@ def main():
     old = str(date.today() - timedelta(days=90))
     seen = lambda r: shards[key(r[0])].get(r[0], {}).get("checked", "")
     todo = [r for r in rows if seen(r) < old]
-    todo.sort(key=lambda r: (seen(r), -(r[8] or 0)))  # new first, largest first
+    todo.sort(key=lambda r: (seen(r), -(r[4] or 0) * (r[7] or 0)))  # new first, most traded first
     done = failures = 0
     for r in todo[:BATCH]:
         try:
