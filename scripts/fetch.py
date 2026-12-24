@@ -1,13 +1,10 @@
 """Build data.json from Nasdaq Trader's public symbol directory files."""
-import json, sys, urllib.request
+import json, os, sys, time, urllib.request
 from datetime import datetime, timezone
 
 BASE = "https://www.nasdaqtrader.com/dynamic/SymDir/"
 EXCHANGES = {"A": "NYSE American", "N": "NYSE", "P": "NYSE Arca",
              "Z": "Cboe BZX", "V": "IEX"}
-API = "https://api.nasdaq.com/api/screener/"
-BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
-           "Accept": "application/json"}
 MINIMUM = 5000  # fewer rows means a broken download; keep yesterday's file
 
 def download(name):
@@ -35,50 +32,54 @@ def build(nasdaq_text, other_text):
                         "ETF" if row["ETF"] == "Y" else "Stock"]
     return [out[s] for s in sorted(out)]
 
-def find_rows(node):
-    """Return the first non-empty 'rows' list anywhere in the response."""
-    if isinstance(node, dict):
-        if isinstance(node.get("rows"), list) and node["rows"]:
-            return node["rows"]
-        for value in node.values():
-            found = find_rows(value)
-            if found:
-                return found
-    return []
+def yahoo(sym):
+    return sym.replace("$", "-P").replace(".", "-")
 
-def number(text):
-    try:
-        return float(str(text).replace("$", "").replace(",", "").replace("%", ""))
-    except ValueError:
-        return None
-
-def quotes(kind, minimum):
-    req = urllib.request.Request(f"{API}{kind}?download=true", headers=BROWSER)
-    with urllib.request.urlopen(req, timeout=90) as r:
-        found = find_rows(json.load(r))
+def prices(symbols):
+    """Latest close, change, change % and volume from Yahoo, 200 symbols at a time."""
+    import yfinance as yf
     out = {}
-    for q in found:
-        price = number(q.get("lastsale") or q.get("lastSalePrice"))
-        if price is None:
+    for i in range(0, len(symbols), 200):
+        chunk = symbols[i:i + 200]
+        try:
+            data = yf.download([yahoo(s) for s in chunk], period="5d", group_by="ticker",
+                               auto_adjust=False, progress=False, threads=True, timeout=30)
+        except Exception as e:
+            print("Batch failed:", e)
             continue
-        sym = q["symbol"].strip().replace("/", ".").replace("^", "$")
-        out[sym] = [price,
-                    number(q.get("netchange", q.get("netChange"))),
-                    number(q.get("pctchange", q.get("percentageChange"))),
-                    number(q.get("volume")), number(q.get("marketCap")),
-                    q.get("sector") or "", q.get("industry") or ""]
-    if len(out) < minimum:
-        sys.exit(f"Only {len(out)} {kind} prices; data.json left unchanged")
+        for sym in chunk:
+            try:
+                d = data[yahoo(sym)].dropna(subset=["Close"])
+                close = float(d["Close"].iloc[-1])
+                change = close - float(d["Close"].iloc[-2]) if len(d) > 1 else None
+                volume = d["Volume"].iloc[-1]
+                out[sym] = [round(close, 4),
+                            None if change is None else round(change, 4),
+                            None if change is None else round(change / (close - change) * 100, 3),
+                            int(volume) if volume == volume else None]
+            except (KeyError, IndexError, ZeroDivisionError):
+                pass
+        print(f"{min(i + 200, len(symbols))}/{len(symbols)} checked, {len(out)} priced")
+        time.sleep(2)
     return out
+
+def company(sym):
+    """Market cap, sector and industry saved by earlier profiles.py runs."""
+    path = f"profiles/{sym[0] if sym[0].isalpha() else '0'}.json"
+    if not os.path.exists(path):
+        return [None, "", ""]
+    with open(path, encoding="utf-8") as f:
+        p = json.load(f).get(sym, {})
+    return [p.get("marketCap"), p.get("sector", ""), p.get("industry", "")]
 
 def main():
     rows = build(download("nasdaqlisted.txt"), download("otherlisted.txt"))
     if len(rows) < MINIMUM:
         sys.exit(f"Only {len(rows)} rows; data.json left unchanged")
-    prices = {**quotes("etf", 1000), **quotes("stocks", 3000)}
-    empty = [None] * 5 + ["", ""]
-    rows = [r + prices.get(r[0], empty) for r in rows]
-    print(f"Priced {sum(r[4] is not None for r in rows)} of {len(rows)}")
+    found = prices([r[0] for r in rows])
+    if len(found) < MINIMUM:
+        sys.exit(f"Only {len(found)} prices; data.json left unchanged")
+    rows = [r + found.get(r[0], [None] * 4) + company(r[0]) for r in rows]
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    "rows": rows}, f, separators=(",", ":"))
