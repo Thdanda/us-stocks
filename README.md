@@ -16,4 +16,6 @@ The page reads the latest data.json from GitHub, so no daily upload is needed.
 ## Notes
 - The workflow runs daily at about 7:00 AM IST (GitHub may start it late).
 - GitHub can disable schedules in a public repo after 60 days without activity; check the Actions tab if the date stops changing.
-- This is a list of securities. It has no prices.
+- Prices are the latest close, from Nasdaq's screener (an unofficial API that can change or block requests).
+- Company info comes from Yahoo Finance through `yfinance` (also unofficial). It fills 600 symbols per run, largest first, so full coverage takes about 3 weeks. Entries refresh after 90 days. Run the workflow by hand to speed it up.
+- Click a symbol on the page to see its company info.
